@@ -760,7 +760,8 @@ Content-Type: multipart/form-data
 
 - Files stored in `FILE_STORAGE_DIR` (default: `/tmp/code-interpreter-files`)
 - UUIDs used as file identifiers
-- TTL-based cleanup (default: 3600 seconds)
+- TTL-based cleanup: files older than `FILE_TTL_SEC` (default: 3600 seconds) are deleted every
+  `FILE_CLEANUP_INTERVAL_SEC` (default: 300 seconds)
 - Size limits enforced (default: 100MB per file)
 
 **Usage in Execution:**
