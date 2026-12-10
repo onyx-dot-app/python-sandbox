@@ -16,11 +16,13 @@ import anyio.to_thread
 from fastapi import FastAPI, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from app.api.routes import get_file_storage
 from app.api.routes import router as api_router
 from app.app_configs import (
     BACKEND_CHECK_TIMEOUT_SEC,
     EXECUTION_QUEUE_TIMEOUT_SEC,
     EXECUTOR_BACKEND,
+    FILE_CLEANUP_INTERVAL_SEC,
     HEALTH_CHECK_INTERVAL_SEC,
     HOST,
     KUBERNETES_EXECUTOR_NET_ADMIN_LOCKDOWN,
@@ -30,6 +32,7 @@ from app.app_configs import (
     PYTHON_EXECUTOR_DOCKER_IMAGE,
     PYTHON_EXECUTOR_DOCKER_IMAGE_WATCHDOG_INTERVAL_SEC,
     PYTHON_EXECUTOR_DOCKER_NETWORK,
+    get_settings,
 )
 from app.image_ref import normalize_image_ref
 from app.logging_config import setup_logging
@@ -256,6 +259,26 @@ async def _image_watchdog_loop(interval_sec: int) -> None:
         await _image_watchdog_once()
 
 
+async def _cleanup_expired_files_once() -> None:
+    """Delete stored files older than FILE_TTL_SEC. Never raises."""
+    try:
+        count = await asyncio.to_thread(
+            get_file_storage().cleanup_expired_files, get_settings().file_ttl_sec
+        )
+    except Exception:
+        logger.warning("Expired file cleanup pass failed", exc_info=True)
+        return
+    if count > 0:
+        logger.info("Deleted %d expired stored file(s)", count)
+
+
+async def _file_cleanup_loop(interval_sec: int) -> None:
+    """Delete stored files whose TTL has elapsed, at startup and then every interval."""
+    while True:
+        await _cleanup_expired_files_once()
+        await asyncio.sleep(interval_sec)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage application lifespan events."""
@@ -278,6 +301,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         asyncio.create_task(_session_reaper_loop()),
         asyncio.create_task(_backend_health_loop(app)),
     ]
+
+    # Without this sweep, uploaded and generated files stay on disk forever.
+    if FILE_CLEANUP_INTERVAL_SEC > 0:
+        background_tasks.append(asyncio.create_task(_file_cleanup_loop(FILE_CLEANUP_INTERVAL_SEC)))
 
     # Keep the executor image present for the lifetime of the service; see
     # _image_watchdog_loop. Interval 0 disables it (e.g. air-gapped hosts).

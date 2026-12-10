@@ -5,6 +5,9 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Final
+
+_METADATA_SUFFIX: Final[str] = ".meta.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +31,7 @@ class FileStorageService:
 
     def _get_metadata_path(self, file_id: str) -> Path:
         """Get the filesystem path for file metadata."""
-        return self.storage_dir / f"{file_id}.meta.json"
+        return self.storage_dir / f"{file_id}{_METADATA_SUFFIX}"
 
     def save_file(self, content: bytes, filename: str) -> str:
         """Save file content and return a unique file ID.
@@ -105,13 +108,10 @@ class FileStorageService:
         file_path = self._get_file_path(file_id)
         metadata_path = self._get_metadata_path(file_id)
 
+        # missing_ok: the TTL sweep and a DELETE request can race on the same file.
         existed = file_path.exists()
-
-        # Remove both file and metadata if they exist
-        if file_path.exists():
-            file_path.unlink()
-        if metadata_path.exists():
-            metadata_path.unlink()
+        file_path.unlink(missing_ok=True)
+        metadata_path.unlink(missing_ok=True)
 
         return existed
 
@@ -123,7 +123,7 @@ class FileStorageService:
         """
         result: list[FileMetadata] = []
 
-        for metadata_path in self.storage_dir.glob("*.meta.json"):
+        for metadata_path in self.storage_dir.glob(f"*{_METADATA_SUFFIX}"):
             try:
                 meta_dict = json.loads(metadata_path.read_text(encoding="utf-8"))
                 result.append(FileMetadata(**meta_dict))
@@ -134,7 +134,10 @@ class FileStorageService:
         return result
 
     def cleanup_expired_files(self, max_age_sec: int) -> int:
-        """Remove files older than the specified age.
+        """Remove files older than the specified age, with their metadata.
+
+        A file whose metadata is missing or unreadable expires by its mtime, so a
+        partial write cannot leak a file forever.
 
         Args:
             max_age_sec: Maximum age in seconds before files are deleted
@@ -142,20 +145,33 @@ class FileStorageService:
         Returns:
             Number of files deleted
         """
-        current_time = time.time()
+        cutoff = time.time() - max_age_sec
         deleted_count = 0
 
-        for metadata_path in self.storage_dir.glob("*.meta.json"):
+        for metadata_path in self.storage_dir.glob(f"*{_METADATA_SUFFIX}"):
+            file_id = metadata_path.name.removesuffix(_METADATA_SUFFIX)
             try:
-                meta_dict = json.loads(metadata_path.read_text(encoding="utf-8"))
-                metadata = FileMetadata(**meta_dict)
+                try:
+                    meta_dict = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    upload_time = float(meta_dict["upload_time"])
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+                    upload_time = metadata_path.stat().st_mtime
+            except FileNotFoundError:
+                continue  # Deleted concurrently.
+            if upload_time < cutoff and self.delete_file(file_id):
+                deleted_count += 1
 
-                if current_time - metadata.upload_time > max_age_sec and self.delete_file(
-                    metadata.file_id
-                ):
-                    deleted_count += 1
-            except (json.JSONDecodeError, TypeError, FileNotFoundError):
-                # Skip invalid or already-deleted files
+        for file_path in self.storage_dir.iterdir():
+            if file_path.name.endswith(_METADATA_SUFFIX):
                 continue
+            try:
+                if not file_path.is_file() or file_path.stat().st_mtime >= cutoff:
+                    continue
+            except FileNotFoundError:
+                continue
+            if self._get_metadata_path(file_path.name).exists():
+                continue  # Not expired by its metadata upload_time.
+            file_path.unlink(missing_ok=True)
+            deleted_count += 1
 
         return deleted_count

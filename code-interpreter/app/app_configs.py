@@ -169,6 +169,8 @@ FILE_STORAGE_DIR = (
 )
 MAX_FILE_SIZE_MB = int(os.environ.get("MAX_FILE_SIZE_MB") or 100)
 FILE_TTL_SEC = int(os.environ.get("FILE_TTL_SEC") or 3600)
+# How often stored files older than FILE_TTL_SEC are deleted. 0 disables the sweep.
+FILE_CLEANUP_INTERVAL_SEC = max(0, int(os.environ.get("FILE_CLEANUP_INTERVAL_SEC") or 300))
 
 # Admission control and overload contract (see HOW_IT_WORKS.md, "Capacity").
 # MAX_CONCURRENT_EXECUTIONS caps in-flight executions (execute, execute/stream,
