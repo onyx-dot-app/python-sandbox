@@ -2,6 +2,28 @@ apiVersion: v1
 entries:
   code-interpreter:
   - apiVersion: v2
+    appVersion: 0.5.0
+    created: "2026-12-16T21:23:27.735263087Z"
+    description: A Helm chart for Code Interpreter - FastAPI service to execute Python
+      code in isolated environments
+    digest: ef9c10d33cc1de31df938b43c4b1305ceaf6b16aea43f6324579cbf3dabac87f
+    home: https://github.com/onyx-dot-app/python-sandbox
+    keywords:
+    - code-execution
+    - python
+    - fastapi
+    - sandbox
+    maintainers:
+    - email: hello@onyx.app
+      name: Onyx
+    name: code-interpreter
+    sources:
+    - https://github.com/onyx-dot-app/python-sandbox
+    type: application
+    urls:
+    - https://github.com/onyx-dot-app/python-sandbox/releases/download/code-interpreter-0.5.0/code-interpreter-0.5.0.tgz
+    version: 0.5.0
+  - apiVersion: v2
     appVersion: latest
     created: "2026-12-16T20:07:23.222554757Z"
     description: A Helm chart for Code Interpreter - FastAPI service to execute Python
@@ -419,4 +441,4 @@ entries:
     urls:
     - https://github.com/onyx-dot-app/code-interpreter/releases/download/code-interpreter-0.2.0/code-interpreter-0.2.0.tgz
     version: 0.2.0
-generated: "2026-12-16T20:07:23.222629989Z"
+generated: "2026-12-16T21:23:27.735358701Z"
