@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Final
+
+# The canonical form that save_file() issues: str(uuid.uuid4()).
+_FILE_ID_RE: Final[re.Pattern[str]] = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,14 +28,28 @@ class FileStorageService:
     def __init__(self, storage_dir: Path) -> None:
         self.storage_dir = storage_dir
         self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self._resolved_storage_dir = self.storage_dir.resolve()
+
+    def _contained_path(self, file_id: str, name: str) -> Path:
+        """Return storage_dir/name for a well-formed file ID.
+
+        Raises FileNotFoundError for any other ID, so that a caller-supplied ID
+        can never address a path outside storage_dir.
+        """
+        if _FILE_ID_RE.fullmatch(file_id) is None:
+            raise FileNotFoundError(f"File with ID '{file_id}' not found")
+        path = self.storage_dir / name
+        if path.is_symlink() or path.resolve().parent != self._resolved_storage_dir:
+            raise FileNotFoundError(f"File with ID '{file_id}' not found")
+        return path
 
     def _get_file_path(self, file_id: str) -> Path:
         """Get the filesystem path for a file ID."""
-        return self.storage_dir / file_id
+        return self._contained_path(file_id, file_id)
 
     def _get_metadata_path(self, file_id: str) -> Path:
         """Get the filesystem path for file metadata."""
-        return self.storage_dir / f"{file_id}.meta.json"
+        return self._contained_path(file_id, f"{file_id}.meta.json")
 
     def save_file(self, content: bytes, filename: str) -> str:
         """Save file content and return a unique file ID.
@@ -102,8 +123,11 @@ class FileStorageService:
         Returns:
             True if file was deleted, False if it didn't exist
         """
-        file_path = self._get_file_path(file_id)
-        metadata_path = self._get_metadata_path(file_id)
+        try:
+            file_path = self._get_file_path(file_id)
+            metadata_path = self._get_metadata_path(file_id)
+        except FileNotFoundError:
+            return False
 
         existed = file_path.exists()
 
