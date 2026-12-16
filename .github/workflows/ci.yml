@@ -118,6 +118,15 @@ jobs:
         run: docker build -t code-interpreter:test -f Dockerfile .
         working-directory: ./code-interpreter
 
+      # Pull before the service starts, and flush the pulled layers to disk.
+      # Otherwise the service pulls at startup and the first sandbox containers
+      # start while the runner disk is still busy with the pull (several
+      # seconds each), which is longer than the e2e request timeouts.
+      - name: Pull executor Docker image
+        run: |
+          docker pull onyxdotapp/python-executor-sci:latest
+          sync
+
       - name: Run Docker container for E2E tests
         run: |
           docker run -d --name code-interpreter-test \
@@ -128,13 +137,24 @@ jobs:
             --user root \
             code-interpreter:test
 
-          # Wait for service to be ready
+          # /health answers as soon as the API listens. The service is ready
+          # for the tests only when it can also start a sandbox and run code.
           echo "Waiting for service to start..."
           for i in {1..30}; do
             if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
-              echo "Service is ready!"
+              echo "API is up:"
               curl -s http://localhost:8000/health
-              exit 0
+              echo
+              echo "Running a first execution..."
+              if curl -sf -m 120 -w '\nfirst execution: %{time_total}s\n' \
+                -H 'Content-Type: application/json' \
+                -d '{"code": "print(1)", "timeout_ms": 10000}' \
+                http://localhost:8000/v1/execute; then
+                exit 0
+              fi
+              echo "ERROR: the first execution failed"
+              docker logs code-interpreter-test
+              exit 1
             fi
             echo "Attempt $i/30: Service not ready yet..."
             sleep 2
