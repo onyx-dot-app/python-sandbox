@@ -62,6 +62,17 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
+Name of the Secret that holds the API key, and the key in it.
+*/}}
+{{- define "code-interpreter.apiKeySecretName" -}}
+{{- .Values.auth.existingSecret | default (printf "%s-api-key" (include "code-interpreter.fullname" .)) }}
+{{- end }}
+
+{{- define "code-interpreter.apiKeySecretKey" -}}
+{{- if .Values.auth.existingSecret }}{{ .Values.auth.existingSecretKey | default "api-key" }}{{ else }}api-key{{ end }}
+{{- end }}
+
+{{/*
 Get the namespace for Kubernetes executor
 */}}
 {{- define "code-interpreter.kubernetesNamespace" -}}
@@ -96,6 +107,9 @@ Reject value combinations that cannot work.
 {{- end -}}
 {{- if and (eq $mode "platform") $executor.netAdminLockdown -}}
 {{- fail "codeInterpreter.kubernetesExecutor.securityContext.mode=platform requires codeInterpreter.kubernetesExecutor.netAdminLockdown=false: the lockdown init container runs as root with NET_ADMIN, which restricted admission (Pod Security \"restricted\", OpenShift restricted-v2) rejects. Enforce egress with the executor NetworkPolicy instead." -}}
+{{- end -}}
+{{- if and .Values.auth.apiKey (lt (len .Values.auth.apiKey) 32) -}}
+{{- fail "auth.apiKey must be at least 32 characters long." -}}
 {{- end -}}
 {{- if and (gt (int .Values.replicaCount) 1) (not .Values.fileStorage.shared) -}}
 {{- fail "replicaCount > 1 needs shared file storage: uploaded files live on the local disk of one replica. Mount shared storage at FILE_STORAGE_DIR (or use sticky sessions) and set fileStorage.shared=true. See the chart README." -}}
@@ -170,7 +184,14 @@ Release notes. NOTES.txt includes this so that tests can render it with helm tem
 {{- end }}
 
 2. Test the API endpoint:
+{{- if .Values.auth.allowUnauthenticated }}
+  WARNING: auth.allowUnauthenticated=true. The API accepts requests without a key.
   curl -X POST http://localhost:8080/v1/execute \
+{{- else }}
+  export API_KEY=$(kubectl get secret --namespace {{ .Release.Namespace }} {{ include "code-interpreter.apiKeySecretName" . }} -o jsonpath="{.data.{{ include "code-interpreter.apiKeySecretKey" . }}}" | base64 -d)
+  curl -X POST http://localhost:8080/v1/execute \
+    -H "Authorization: Bearer $API_KEY" \
+{{- end }}
     -H "Content-Type: application/json" \
     -d '{"code": "print(\"Hello from Code Interpreter!\")", "timeout_ms": 5000}'
 
@@ -181,7 +202,8 @@ Release notes. NOTES.txt includes this so that tests can render it with helm tem
   - Max Timeout: {{ .Values.codeInterpreter.maxExecTimeoutMs }}ms
   - Memory Limit: {{ .Values.codeInterpreter.memoryLimitMb }}MB
   - Max Concurrent Executions per replica: {{ .Values.capacity.maxConcurrentExecutions }} (429 after {{ .Values.capacity.queueTimeoutSec }}s with no free slot)
-  - Probes: liveness /health, readiness /ready; metrics at /metrics
+  - Probes: liveness /health, readiness /ready; metrics at /metrics (no API key needed)
+  - API key: {{ if .Values.auth.allowUnauthenticated }}OFF (auth.allowUnauthenticated=true){{ else }}Secret {{ include "code-interpreter.apiKeySecretName" . }}, key {{ include "code-interpreter.apiKeySecretKey" . }}{{ end }}
 {{- if .Values.executorResourceQuota.enabled }}
   - Executor ResourceQuota: {{ include "code-interpreter.fullname" . }}-executor (503 when exhausted)
 {{- end }}

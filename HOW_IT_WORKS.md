@@ -165,6 +165,7 @@ The recommended deployment mode mounts the host's Docker socket:
 docker run --rm -it \
   --user root \
   -p 8000:8000 \
+  -e CODE_INTERPRETER_API_KEY \
   -v /var/run/docker.sock:/var/run/docker.sock \
   code-interpreter
 ```

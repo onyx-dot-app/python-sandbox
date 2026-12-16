@@ -66,6 +66,7 @@ helm install code-interpreter ./code-interpreter -f my-values.yaml
 | `replicaCount` | Number of replicas | `1` |
 | `image.repository` | Container image repository | `code-interpreter` |
 | `image.tag` | Container image tag | `""` (uses chart appVersion) |
+| `image.pullPolicy` | Image pull policy | `IfNotPresent` |
 | `codeInterpreter.maxExecTimeoutMs` | Maximum execution timeout in milliseconds | `60000` |
 | `codeInterpreter.memoryLimitMb` | Memory limit for code execution in MB | `256` |
 | `codeInterpreter.kubernetesExecutor.image` | Container image used for execution pods | `""` (`onyxdotapp/python-executor-sci`, untagged) |
@@ -89,6 +90,9 @@ helm install code-interpreter ./code-interpreter -f my-values.yaml
 | `service.type` | Kubernetes service type | `ClusterIP` |
 | `ingress.enabled` | Enable ingress | `false` |
 | `rbac.create` | Create RBAC resources | `true` |
+| `auth.existingSecret` / `auth.existingSecretKey` | Existing Secret (and key) with the API key | `""` / `api-key` |
+| `auth.apiKey` | API key (at least 32 characters); prefer `existingSecret` | `""` (generate) |
+| `auth.allowUnauthenticated` | Development only: run the API without a key | `false` |
 | `executorAdmissionPolicy.enabled` | Install a ValidatingAdmissionPolicy that limits the service account to executor pods (Kubernetes 1.30+) | `true` |
 | `serviceAccount.automount` | Mount the default service account token; when `false`, the chart mounts a short-lived token instead | `false` |
 | `serviceAccount.tokenExpirationSeconds` | Lifetime of the mounted service account token | `600` |
@@ -303,6 +307,15 @@ IDs that your policy allows.
 
 ## Security Considerations
 
+0. **API key**: The `/v1` API requires `Authorization: Bearer <key>`. By default the
+   chart creates the Secret `<fullname>-api-key` with a random key under `api-key`
+   and keeps it across `helm upgrade`. Tools that render with `helm template`
+   (Argo CD, Flux) cannot read the Secret back, so the key would change on every
+   render: create the Secret yourself and set `auth.existingSecret`. Give the same
+   key to every client (for Onyx: `CODE_INTERPRETER_API_KEY` on the API server and
+   Slack bot). Rotate by changing the Secret and restarting the service and its
+   clients.
+
 1. **Network Policies**: On by default. Only the pods in
    `networkPolicy.allowedClients` (in the release namespace) can reach the API
    port, and executor pods get no ingress and no egress. Your cluster CNI must
@@ -439,6 +452,14 @@ For this reason, the chart fails to render when `replicaCount > 1` unless you se
 
 ### Notes for this release
 
+- **Breaking (0.5.0):** the `/v1` API requires an API key, and the service does not
+  start without one. See **API key** under
+  [Security Considerations](#security-considerations). Update clients to send
+  `Authorization: Bearer <key>` before or with this upgrade. Onyx sends it when
+  `CODE_INTERPRETER_API_KEY` is set.
+- The image tag now defaults to the chart `appVersion` (0.5.0) with
+  `pullPolicy: IfNotPresent`, not `latest` with `Always`.
+
 - The API NetworkPolicy is now on by default. Only pods labelled `app: api-server`
   or `app: slack-bot` in the release namespace can call the API. Add other callers
   to `networkPolicy.allowedClients`. The previous default `policyTypes` and DNS
@@ -500,8 +521,10 @@ kubectl auth can-i create pods \
 # Port-forward to test locally
 k port-forward deployment/code-interpreter 8000:8000
 
-# Test execution
+# Test execution (the key is in the Secret <fullname>-api-key unless you set auth.existingSecret)
+API_KEY=$(kubectl get secret code-interpreter-api-key -o jsonpath='{.data.api-key}' | base64 -d)
 curl -X POST http://localhost:8000/v1/execute \
+  -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "code": "print(\"Hello, World!\")",

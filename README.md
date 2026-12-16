@@ -17,6 +17,18 @@ The security first architecture and an overview of the implementation can be fou
 > Note: This repo powers the Code Interpreter feature in [Onyx](https://github.com/onyx-dot-app/onyx).
 Check out the implementation [here](https://github.com/onyx-dot-app/onyx/tree/main/backend/onyx/tools/tool_implementations/python) as a reference for using it in your app.
 
+### Authentication
+
+The `/v1` API requires a shared secret. Set `CODE_INTERPRETER_API_KEY` (at least 32
+characters) on the service, and send it from clients as
+`Authorization: Bearer <key>`. The service does not start without a key. For local
+development only, set `CODE_INTERPRETER_ALLOW_UNAUTHENTICATED=true` to run without
+one. `/health`, `/ready` and `/metrics` need no key.
+
+```bash
+export CODE_INTERPRETER_API_KEY=$(openssl rand -hex 32)
+```
+
 ### Docker Deployment
 
 #### Option 1: Docker-out-of-Docker (Recommended)
@@ -27,6 +39,7 @@ This is the recommended approach for most use cases. This shares the host's Dock
 docker run --rm -it \
   --user root \
   -p 8000:8000 \
+  -e CODE_INTERPRETER_API_KEY \
   -v /var/run/docker.sock:/var/run/docker.sock \
   onyxdotapp/code-interpreter
 ```
@@ -46,6 +59,7 @@ Use this when you need complete isolation or can't access the host Docker socket
 docker run --rm -it \
   --privileged \
   -p 8000:8000 \
+  -e CODE_INTERPRETER_API_KEY \
   onyxdotapp/code-interpreter
 ```
 
@@ -73,6 +87,7 @@ NOTE: for full API docs, start the service up and visit `/docs`.
 
 ```bash
 POST /v1/execute
+Authorization: Bearer <CODE_INTERPRETER_API_KEY>
 ```
 
 **Request:**

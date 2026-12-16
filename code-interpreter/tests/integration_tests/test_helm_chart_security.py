@@ -7,6 +7,7 @@ step with the pods that the Kubernetes executor builds.
 
 from __future__ import annotations
 
+import base64
 import shutil
 import subprocess
 from pathlib import Path
@@ -159,3 +160,52 @@ def test_api_network_policy_can_be_turned_off() -> None:
     docs = _render("networkPolicy.enabled=false")
     names = [d["metadata"]["name"] for d in docs if d["kind"] == "NetworkPolicy"]
     assert names == ["t-code-interpreter-executor"]
+
+
+def _env(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    container = _one(docs, "Deployment")["spec"]["template"]["spec"]["containers"][0]
+    return {e["name"]: e.get("value", e.get("valueFrom")) for e in container["env"]}
+
+
+def test_api_key_secret_is_generated_by_default() -> None:
+    docs = _render()
+    secret = _one(docs, "Secret", "-api-key")
+    assert secret["metadata"]["name"] == "t-code-interpreter-api-key"
+    assert len(base64.b64decode(secret["data"]["api-key"])) == 48
+    env = _env(docs)
+    assert env["CODE_INTERPRETER_API_KEY"] == {
+        "secretKeyRef": {"name": "t-code-interpreter-api-key", "key": "api-key"}
+    }
+    assert "CODE_INTERPRETER_ALLOW_UNAUTHENTICATED" not in env
+
+
+def test_api_key_from_existing_secret() -> None:
+    docs = _render("auth.existingSecret=ci-key", "auth.existingSecretKey=token")
+    assert not [d for d in docs if d["kind"] == "Secret"]
+    assert _env(docs)["CODE_INTERPRETER_API_KEY"] == {
+        "secretKeyRef": {"name": "ci-key", "key": "token"}
+    }
+
+
+def test_inline_api_key_must_be_long_enough() -> None:
+    key = "k" * 32
+    secret = _one(_render(f"auth.apiKey={key}"), "Secret", "-api-key")
+    assert base64.b64decode(secret["data"]["api-key"]).decode() == key
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _render("auth.apiKey=short")
+    assert "at least 32 characters" in error.value.stderr
+
+
+def test_insecure_flag_drops_the_key() -> None:
+    docs = _render("auth.allowUnauthenticated=true")
+    assert not [d for d in docs if d["kind"] == "Secret"]
+    env = _env(docs)
+    assert env["CODE_INTERPRETER_ALLOW_UNAUTHENTICATED"] == "true"
+    assert "CODE_INTERPRETER_API_KEY" not in env
+
+
+def test_image_defaults_to_the_chart_app_version() -> None:
+    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    container = _one(_render(), "Deployment")["spec"]["template"]["spec"]["containers"][0]
+    assert container["image"] == f"onyxdotapp/code-interpreter:{chart['appVersion']}"
+    assert container["imagePullPolicy"] == "IfNotPresent"

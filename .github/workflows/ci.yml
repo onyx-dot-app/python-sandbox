@@ -89,6 +89,9 @@ jobs:
   e2e-tests:
     name: E2E Tests
     runs-on: ubuntu-latest
+    env:
+      # Test-only key for the throwaway container below.
+      CODE_INTERPRETER_API_KEY: e2e-test-key-not-a-secret-0123456789
 
     defaults:
       run:
@@ -131,6 +134,7 @@ jobs:
         run: |
           docker run -d --name code-interpreter-test \
             -p 8000:8000 \
+            -e CODE_INTERPRETER_API_KEY \
             -e HOST=0.0.0.0 \
             -e PORT=8000 \
             -v /var/run/docker.sock:/var/run/docker.sock \
@@ -148,6 +152,7 @@ jobs:
               echo "Running a first execution..."
               if curl -sf -m 120 -w '\nfirst execution: %{time_total}s\n' \
                 -H 'Content-Type: application/json' \
+                -H "Authorization: Bearer ${CODE_INTERPRETER_API_KEY}" \
                 -d '{"code": "print(1)", "timeout_ms": 10000}' \
                 http://localhost:8000/v1/execute; then
                 exit 0

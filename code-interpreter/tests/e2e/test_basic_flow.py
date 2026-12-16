@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+import os
 from typing import Any, Final
 
 import httpx
 import pytest
 
 BASE_URL: Final[str] = "http://localhost:8000"
+_API_KEY: Final[str] = os.environ.get("CODE_INTERPRETER_API_KEY", "")
+AUTH_HEADERS: Final[dict[str, str]] = {"Authorization": f"Bearer {_API_KEY}"} if _API_KEY else {}
 
 
 def test_execute_endpoint_basic_flow() -> None:
     timeout = httpx.Timeout(5.0, connect=5.0)
 
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         try:
             health_response = client.get("/health")
         except httpx.TransportError as exc:  # pragma: no cover - network failure path
@@ -51,7 +54,7 @@ def test_execute_endpoint_basic_flow() -> None:
 def test_execute_edits_passed_file() -> None:
     timeout = httpx.Timeout(5.0, connect=5.0)
 
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         # First check health
         try:
             health_response = client.get("/health")
@@ -145,7 +148,7 @@ print("File edited successfully")
 def test_matplotlib_sine_wave_plot() -> None:
     timeout = httpx.Timeout(10.0, connect=5.0)
 
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         # First check health
         try:
             health_response = client.get("/health")
@@ -235,7 +238,7 @@ print("Plot saved successfully")
 def test_create_multiple_files() -> None:
     timeout = httpx.Timeout(5.0, connect=5.0)
 
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         # First check health
         try:
             health_response = client.get("/health")
