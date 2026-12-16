@@ -1,0 +1,153 @@
+{{- if and .Values.executorAdmissionPolicy.enabled .Values.rbac.create (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- $executor := .Values.codeInterpreter.kubernetesExecutor }}
+{{- $image := $executor.image | default "onyxdotapp/python-executor-sci" }}
+{{- $name := printf "%s-%s-executor-pods" (include "code-interpreter.fullname" .) .Release.Namespace | trunc 253 | trimSuffix "-" }}
+{{- $serviceAccounts := list "" "default" }}
+{{- with $executor.serviceAccount }}{{ $serviceAccounts = append $serviceAccounts . }}{{ end }}
+# Limits what the service account of this chart can do with pods, so that its
+# token can only run executor pods as the service builds them. It can create
+# pods that match the executor pod template, exec into them and delete them.
+# Everything else on pods is denied.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "code-interpreter.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["*"]
+        resources: ["pods", "pods/*"]
+  matchConditions:
+    - name: code-interpreter-service-account
+      expression: >-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace (include "code-interpreter.serviceAccountName" .) | toJson }}
+  variables:
+    - name: subresource
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: podName
+      expression: "has(request.name) ? request.name : ''"
+    - name: create
+      expression: "request.operation == 'CREATE' && variables.subresource == ''"
+    - name: spec
+      expression: "object.spec"
+    - name: containers
+      expression: >-
+        variables.spec.containers
+        + (has(variables.spec.initContainers) ? variables.spec.initContainers : [])
+    # Containers that must run as non-root with no added capabilities.
+    - name: restricted
+      expression: >-
+        variables.spec.containers
+        + (has(variables.spec.initContainers)
+           ? variables.spec.initContainers{{ if $executor.netAdminLockdown }}.filter(c, c.name != 'network-lockdown'){{ end }}
+           : [])
+    - name: lockdown
+      expression: >-
+        has(variables.spec.initContainers)
+        ? variables.spec.initContainers.filter(c, c.name == 'network-lockdown')
+        : []
+  validations:
+    - expression: >-
+        variables.subresource == ''
+        ? request.operation in ['CREATE', 'DELETE']
+        : variables.subresource == 'exec' && request.operation == 'CONNECT'
+      message: "The code-interpreter service account can only create, delete and exec into executor pods."
+    - expression: >-
+        variables.podName.startsWith('code-exec-') || variables.podName.startsWith('code-session-')
+      message: "The code-interpreter service account can only act on pods named code-exec-* or code-session-*."
+    - expression: >-
+        !variables.create
+        || (has(object.metadata.labels)
+            && 'app' in object.metadata.labels
+            && object.metadata.labels['app'] == 'code-interpreter'
+            && 'component' in object.metadata.labels
+            && object.metadata.labels['component'] in ['executor', 'session'])
+      message: "Executor pods must have the labels app=code-interpreter and component=executor or session."
+    - expression: >-
+        !variables.create
+        || (!(has(variables.spec.hostNetwork) && variables.spec.hostNetwork)
+            && !(has(variables.spec.hostPID) && variables.spec.hostPID)
+            && !(has(variables.spec.hostIPC) && variables.spec.hostIPC))
+      message: "Executor pods cannot use host namespaces."
+    - expression: >-
+        !variables.create
+        || (!has(variables.spec.nodeName) || variables.spec.nodeName == '')
+      message: "Executor pods cannot set nodeName."
+    - expression: >-
+        !variables.create
+        || !has(variables.spec.volumes)
+        || variables.spec.volumes.all(v, has(v.emptyDir))
+      message: "Executor pods can only use emptyDir volumes."
+    - expression: >-
+        !variables.create
+        || (has(variables.spec.automountServiceAccountToken)
+            && variables.spec.automountServiceAccountToken == false)
+      message: "Executor pods must set automountServiceAccountToken to false."
+    - expression: >-
+        !variables.create
+        || !has(variables.spec.serviceAccountName)
+        || variables.spec.serviceAccountName in {{ $serviceAccounts | toJson }}
+      message: "Executor pods cannot use this service account."
+    - expression: >-
+        !variables.create
+        || (!has(variables.spec.ephemeralContainers)
+            && variables.containers.all(c, c.image == {{ $image | toJson }}))
+      message: {{ printf "Executor pod containers must use the image %s." $image | quote }}
+    - expression: >-
+        !variables.create
+        || variables.containers.all(c,
+             !has(c.ports) && !has(c.volumeDevices) && !has(c.envFrom)
+             && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+      message: "Executor pod containers cannot expose ports, use devices or read env from other objects."
+    - expression: >-
+        !variables.create
+        || (has(variables.spec.securityContext)
+            && has(variables.spec.securityContext.runAsNonRoot)
+            && variables.spec.securityContext.runAsNonRoot == true
+            && !(has(variables.spec.securityContext.runAsUser)
+                 && variables.spec.securityContext.runAsUser == 0))
+      message: "Executor pods must set securityContext.runAsNonRoot to true."
+    - expression: >-
+        !variables.create
+        || variables.containers.all(c,
+             has(c.securityContext)
+             && !(has(c.securityContext.privileged) && c.securityContext.privileged)
+             && has(c.securityContext.allowPrivilegeEscalation)
+             && c.securityContext.allowPrivilegeEscalation == false)
+      message: "Executor pod containers cannot be privileged and must set allowPrivilegeEscalation to false."
+    - expression: >-
+        !variables.create
+        || variables.restricted.all(c,
+             !(has(c.securityContext.runAsNonRoot) && c.securityContext.runAsNonRoot == false)
+             && !(has(c.securityContext.runAsUser) && c.securityContext.runAsUser == 0)
+             && !(has(c.securityContext.capabilities)
+                  && has(c.securityContext.capabilities.add)
+                  && size(c.securityContext.capabilities.add) > 0))
+      message: "Executor pod containers must run as non-root and cannot add capabilities."
+    {{- if $executor.netAdminLockdown }}
+    - expression: >-
+        !variables.create
+        || variables.lockdown.all(c,
+             c.command == ['sh', '-c', 'set -e && iptables -A OUTPUT -j DROP && ip6tables -A OUTPUT -j DROP']
+             && !has(c.args)
+             && (!has(c.securityContext.capabilities)
+                 || !has(c.securityContext.capabilities.add)
+                 || c.securityContext.capabilities.add.all(cap, cap == 'NET_ADMIN')))
+      message: "The network-lockdown init container must match the executor template."
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "code-interpreter.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}

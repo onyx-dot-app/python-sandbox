@@ -3,19 +3,26 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "code-interpreter.fullname" . }}
+  namespace: {{ include "code-interpreter.kubernetesNamespace" . }}
   labels:
     {{- include "code-interpreter.labels" . | nindent 4 }}
 rules:
+  # Executor and session pods: create, readiness polling, the session reaper
+  # (list) and teardown. The executor admission policy limits which pods the
+  # service account can create, exec into and delete.
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["create", "get", "list", "delete"]
+  # Staging files and running code in the pods above. WebSocket exec needs
+  # "create"; older API servers check "get".
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create", "get"]
-  {{- if .Values.codeInterpreter.kubernetesExecutor.setOwnerReferences }}
+  {{- if and .Values.codeInterpreter.kubernetesExecutor.setOwnerReferences (eq (include "code-interpreter.kubernetesNamespace" .) .Release.Namespace) }}
   # Read this chart's own Deployment to build the executor pod ownerReference.
   - apiGroups: ["apps"]
     resources: ["deployments"]
+    resourceNames: [{{ include "code-interpreter.fullname" . | quote }}]
     verbs: ["get"]
   {{- end }}
   {{- with .Values.rbac.additionalRules }}
