@@ -17,8 +17,14 @@ fullnameOverride: ""
 serviceAccount:
   # Specifies whether a service account should be created
   create: true
-  # Automatically mount a ServiceAccount's API credentials?
-  automount: true
+  # The service needs the Kubernetes API to run executor pods. When false, the
+  # pod does not get the automounted token. The chart mounts a token with a
+  # short lifetime (tokenExpirationSeconds) at the same path instead. Set to
+  # true only to go back to the automounted token.
+  automount: false
+  # Lifetime of the mounted token (minimum 600). The kubelet renews it before
+  # it expires, and the Kubernetes client reloads it.
+  tokenExpirationSeconds: 600
   # Annotations to add to the service account
   annotations: {}
   # The name of the service account to use.
@@ -187,6 +193,18 @@ codeInterpreter:
       labels: {}
       annotations: {}
 
+# ValidatingAdmissionPolicy and binding (Kubernetes 1.30+, cluster-scoped, so
+# the installer needs cluster permissions). They limit the service account of
+# this chart to pods that match the executor pod template: the executor image,
+# non-root, no host namespaces, no hostPath or other non-emptyDir volumes, no
+# service account token and no added capabilities (except NET_ADMIN on the
+# network-lockdown init container). It can exec into and delete only those
+# pods. A leaked service account token then cannot start other pods. Needs
+# rbac.create. Skipped on clusters without the admissionregistration.k8s.io/v1
+# ValidatingAdmissionPolicy API.
+executorAdmissionPolicy:
+  enabled: true
+
 # RBAC configuration
 rbac:
   # Specifies whether RBAC resources should be created
@@ -234,26 +252,34 @@ readinessProbe:
   timeoutSeconds: 3
   failureThreshold: 3
 
-# Network Policy for the API-server (deployment) pod, configured by the fields
-# below. Off by default; its defaults (deny-all ingress, DNS-only egress) are a
-# starting point that most installs will need to customize before enabling.
+# NetworkPolicy for the API-server (deployment) pod. On by default: only the
+# pods in allowedClients, in the release namespace, can reach the API port.
+# The cluster CNI must enforce NetworkPolicies for this to have effect (on EKS,
+# turn on network policy in the VPC CNI). Most CNIs let the kubelet probes
+# through.
 #
 # NOTE: this flag does NOT govern the executor/session pods. Those pods run user
-# code and are ALWAYS given a deny-all-egress NetworkPolicy
+# code and are ALWAYS given a deny-all NetworkPolicy
 # (templates/networkpolicy.yaml), independent of this setting.
 networkPolicy:
-  enabled: false
+  enabled: true
+  # Add Egress (and egress rules) to also restrict outbound traffic. The service
+  # needs the Kubernetes API server and DNS.
   policyTypes:
     - Ingress
-    - Egress
+  # Peers ("from" entries) that may call the API. The defaults match the Onyx
+  # API server and Slack bot pods. Set to [] to allow only the rules in ingress.
+  allowedClients:
+    - podSelector:
+        matchLabels:
+          app: api-server
+    - podSelector:
+        matchLabels:
+          app: slack-bot
+  # Extra ingress rules, for example for a Prometheus scraper on the http port.
   ingress: []
-  egress:
-    # Allow DNS
-    - ports:
-      - protocol: UDP
-        port: 53
-      - protocol: TCP
-        port: 53
+  # Egress rules. Used only when policyTypes contains Egress.
+  egress: []
 
 # Extra environment variables
 extraEnvVars: []

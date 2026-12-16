@@ -89,6 +89,11 @@ helm install code-interpreter ./code-interpreter -f my-values.yaml
 | `service.type` | Kubernetes service type | `ClusterIP` |
 | `ingress.enabled` | Enable ingress | `false` |
 | `rbac.create` | Create RBAC resources | `true` |
+| `executorAdmissionPolicy.enabled` | Install a ValidatingAdmissionPolicy that limits the service account to executor pods (Kubernetes 1.30+) | `true` |
+| `serviceAccount.automount` | Mount the default service account token; when `false`, the chart mounts a short-lived token instead | `false` |
+| `serviceAccount.tokenExpirationSeconds` | Lifetime of the mounted service account token | `600` |
+| `networkPolicy.enabled` | Restrict ingress to the API port to `networkPolicy.allowedClients` | `true` |
+| `networkPolicy.allowedClients` | NetworkPolicy peers that can call the API | pods labelled `app: api-server` or `app: slack-bot` |
 | `capacity.maxConcurrentExecutions` | In-flight executions per replica before 429 | `16` |
 | `capacity.queueTimeoutSec` | Wait for a free slot before 429 | `30` |
 | `capacity.retryAfterSec` | `Retry-After` sent with 429 | `2` |
@@ -138,10 +143,41 @@ The chart always uses the Kubernetes executor to run ephemeral pods for code exe
 - A pod that cannot start (image pull error, container config error, failed phase)
   fails the request at once with the reason
 
-Required RBAC permissions (automatically created when `rbac.create=true`):
-- Create, get, list, watch, delete pods
+Required RBAC permissions (automatically created when `rbac.create=true`, in the
+executor namespace):
+- Create, get, list, delete pods
 - Create pod exec
-- Get deployments, when `codeInterpreter.kubernetesExecutor.setOwnerReferences=true`
+- Get this chart's Deployment, when `codeInterpreter.kubernetesExecutor.setOwnerReferences=true`
+  and the executor namespace is the release namespace
+
+### Executor admission policy
+
+`create pods` in a namespace is a broad permission: without admission control, a
+holder of the service account token could start any pod. The chart installs a
+`ValidatingAdmissionPolicy` and binding (`executorAdmissionPolicy.enabled`,
+Kubernetes 1.30+) that apply only to requests from this chart's service account.
+They allow:
+
+- Creating pods named `code-exec-*` or `code-session-*`, labelled
+  `app=code-interpreter` and `component=executor` or `session`, that use only the
+  executor image, only `emptyDir` volumes, no host namespaces, no `nodeName`, no
+  service account token (`automountServiceAccountToken: false`), no service account
+  other than `default` or `codeInterpreter.kubernetesExecutor.serviceAccount`, no
+  ports, devices or env from other objects, `runAsNonRoot: true`, no privileged
+  containers, no privilege escalation and no added capabilities. When
+  `netAdminLockdown` is on, the `network-lockdown` init container can run as root
+  with `NET_ADMIN`, only with the exact lockdown command.
+- Exec into and delete of those pods only.
+
+Every other pod operation by the service account is denied. The policy and
+binding are cluster-scoped, so the installer needs cluster permissions. On older
+clusters the chart skips them and prints a warning. Use another admission
+controller (for example Kyverno or Gatekeeper) with the same rules there.
+
+For more isolation, run executor pods in a dedicated namespace
+(`codeInterpreter.kubernetesExecutor.namespace`) labelled
+`pod-security.kubernetes.io/enforce: baseline` (or `restricted` with
+`netAdminLockdown: false`).
 
 ### Owner references
 
@@ -267,22 +303,35 @@ IDs that your policy allows.
 
 ## Security Considerations
 
-1. **Network Policies**: Enable network policies to restrict traffic:
+1. **Network Policies**: On by default. Only the pods in
+   `networkPolicy.allowedClients` (in the release namespace) can reach the API
+   port, and executor pods get no ingress and no egress. Your cluster CNI must
+   enforce NetworkPolicies (on EKS, turn on network policy in the VPC CNI).
+   Add other callers, or a Prometheus scraper, to `allowedClients` or
+   `networkPolicy.ingress`:
 ```yaml
 networkPolicy:
-  enabled: true
-  policyTypes:
-    - Ingress
-    - Egress
+  allowedClients:
+    - podSelector:
+        matchLabels:
+          app: api-server
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
 ```
 
-2. **Pod Security Standards**: The service pod meets the `restricted` standard.
+2. **Service account token**: The service pod does not get the automounted
+   token. The chart mounts a token with a 600-second lifetime at the standard
+   path; the kubelet renews it. See also
+   [Executor admission policy](#executor-admission-policy).
+
+3. **Pod Security Standards**: The service pod meets the `restricted` standard.
    Execution pods meet it when `netAdminLockdown` is `false` (see above).
    - Runs as non-root by default
    - Drops all capabilities and uses seccomp `RuntimeDefault`
    - Execution pods use a read-only root filesystem
 
-3. **Resource Limits**: Always set appropriate resource limits:
+4. **Resource Limits**: Always set appropriate resource limits:
 ```yaml
 resources:
   limits:
@@ -390,6 +439,16 @@ For this reason, the chart fails to render when `replicaCount > 1` unless you se
 
 ### Notes for this release
 
+- The API NetworkPolicy is now on by default. Only pods labelled `app: api-server`
+  or `app: slack-bot` in the release namespace can call the API. Add other callers
+  to `networkPolicy.allowedClients`. The previous default `policyTypes` and DNS
+  egress rule are gone; set `policyTypes` and `egress` to restrict egress.
+- The service pod no longer gets the automounted service account token. It gets a
+  short-lived projected token at the same path.
+- New `ValidatingAdmissionPolicy` for the service account (Kubernetes 1.30+). See
+  [Executor admission policy](#executor-admission-policy).
+- The Role and RoleBinding are created in the executor namespace, and the Role no
+  longer grants `watch` on pods.
 - The readiness probe now uses `/ready`. If you override `readinessProbe`, point it at
   `/ready`.
 - Rendering fails for `replicaCount > 1` unless `fileStorage.shared=true`. See

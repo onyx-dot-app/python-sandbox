@@ -1,4 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
+# Only the pods in networkPolicy.allowedClients (and any extra
+# networkPolicy.ingress rules) can reach the API port. The cluster CNI must
+# enforce NetworkPolicies for this to have effect.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -11,19 +14,28 @@ spec:
       {{- include "code-interpreter.selectorLabels" . | nindent 6 }}
   policyTypes:
     {{- toYaml .Values.networkPolicy.policyTypes | nindent 4 }}
-  {{- with .Values.networkPolicy.ingress }}
   ingress:
+    {{- with .Values.networkPolicy.allowedClients }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.codeInterpreter.port }}
+    {{- end }}
+    {{- with .Values.networkPolicy.ingress }}
     {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- end }}
   {{- with .Values.networkPolicy.egress }}
   egress:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 {{- end }}
 ---
-# Deny-all-egress policy for the executor/session pods, which run untrusted user
+# Deny-all policy for the executor/session pods, which run untrusted user
 # code. Always applied (independent of networkPolicy.enabled, which only governs
-# the API-server policy above) and pinned to the executor namespace.
+# the API-server policy above) and pinned to the executor namespace. The
+# service reaches these pods through the Kubernetes API (exec), not the pod
+# network, so they need no ingress either.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -42,5 +54,7 @@ spec:
           - executor
           - session
   policyTypes:
+    - Ingress
     - Egress
+  ingress: []  # No ingress rules => all inbound traffic is denied.
   egress: []  # No egress rules => all outbound traffic is denied.

@@ -126,6 +126,13 @@ Helm deletes keys set to null, so a removed service default is sent as an explic
 Warnings about values that the chart ignores.
 */}}
 {{- define "code-interpreter.warnings" -}}
+{{- if and .Values.executorAdmissionPolicy.enabled .Values.rbac.create (not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")) }}
+
+WARNING: executorAdmissionPolicy.enabled is true, but this cluster has no
+  admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy API (Kubernetes 1.30+).
+  The executor admission policy was not installed. Upgrade the cluster, or enforce
+  the same rules with another admission controller.
+{{- end }}
 {{- $limits := (.Values.codeInterpreter.kubernetesExecutor.podResources | default dict).limits | default dict -}}
 {{- if $limits.memory }}
 

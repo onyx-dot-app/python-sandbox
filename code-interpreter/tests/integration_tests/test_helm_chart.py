@@ -26,6 +26,7 @@ def _render(tmp_path: Path, *sets: str) -> tuple[dict[str, str], str]:
     shutil.copytree(CHART, chart)
     (chart / "templates" / "notes-probe.yaml").write_text(NOTES_PROBE)
     args = ["helm", "template", "t", str(chart)]
+    args += ["--api-versions", "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy"]
     for value in sets:
         args += ["--set", value]
     rendered = subprocess.run(args, check=True, capture_output=True, text=True).stdout
@@ -67,6 +68,16 @@ def test_legacy_memory_limit_is_dropped_with_a_warning(tmp_path: Path) -> None:
     assert resources["limits"] == {"cpu": "5"}
     assert f"WARNING: {LEGACY_MEMORY_LIMIT} (256Mi) is ignored" in notes
     assert "memoryLimitMb" in notes
+
+
+def test_missing_admission_policy_api_warns(tmp_path: Path) -> None:
+    chart = tmp_path / "chart"
+    shutil.copytree(CHART, chart)
+    (chart / "templates" / "notes-probe.yaml").write_text(NOTES_PROBE)
+    rendered = subprocess.run(
+        ["helm", "template", "t", str(chart)], check=True, capture_output=True, text=True
+    ).stdout
+    assert "WARNING: executorAdmissionPolicy.enabled is true" in rendered
 
 
 def test_capacity_settings_render(tmp_path: Path) -> None:
