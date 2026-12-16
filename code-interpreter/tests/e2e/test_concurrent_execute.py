@@ -17,12 +17,15 @@ requests should succeed.
 from __future__ import annotations
 
 import concurrent.futures
+import os
 from typing import Any, Final
 
 import httpx
 import pytest
 
 BASE_URL: Final[str] = "http://localhost:8000"
+_API_KEY: Final[str] = os.environ.get("CODE_INTERPRETER_API_KEY", "")
+AUTH_HEADERS: Final[dict[str, str]] = {"Authorization": f"Bearer {_API_KEY}"} if _API_KEY else {}
 # Number of concurrent requests — enough to reliably trigger the race.
 CONCURRENCY: Final[int] = 5
 
@@ -34,7 +37,7 @@ def _execute_request(index: int) -> dict[str, Any]:
     collect failures.
     """
     timeout = httpx.Timeout(60.0, connect=10.0)
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         response = client.post(
             "/v1/execute",
             json={
@@ -57,7 +60,7 @@ def test_concurrent_execute_requests_all_succeed() -> None:
     """
     # Verify the service is reachable first
     timeout = httpx.Timeout(10.0, connect=5.0)
-    with httpx.Client(base_url=BASE_URL, timeout=timeout) as client:
+    with httpx.Client(base_url=BASE_URL, timeout=timeout, headers=AUTH_HEADERS) as client:
         try:
             health = client.get("/health")
         except httpx.TransportError as exc:

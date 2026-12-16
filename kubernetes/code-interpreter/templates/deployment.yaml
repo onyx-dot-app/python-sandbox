@@ -42,6 +42,17 @@ spec:
               containerPort: {{ .Values.codeInterpreter.port }}
               protocol: TCP
           env:
+            # API authentication
+            {{- if .Values.auth.allowUnauthenticated }}
+            - name: CODE_INTERPRETER_ALLOW_UNAUTHENTICATED
+              value: "true"
+            {{- else }}
+            - name: CODE_INTERPRETER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "code-interpreter.apiKeySecretName" . }}
+                  key: {{ include "code-interpreter.apiKeySecretKey" . }}
+            {{- end }}
             # Core configuration
             - name: EXECUTOR_BACKEND
               value: "kubernetes"

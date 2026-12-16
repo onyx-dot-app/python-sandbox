@@ -13,7 +13,7 @@ from shutil import which
 from typing import Final
 
 import anyio.to_thread
-from fastapi import FastAPI, Response, status
+from fastapi import Depends, FastAPI, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api.routes import router as api_router
@@ -31,6 +31,7 @@ from app.app_configs import (
     PYTHON_EXECUTOR_DOCKER_IMAGE_WATCHDOG_INTERVAL_SEC,
     PYTHON_EXECUTOR_DOCKER_NETWORK,
 )
+from app.auth import load_api_key, require_api_key
 from app.image_ref import normalize_image_ref
 from app.logging_config import setup_logging
 from app.models.schemas import HealthResponse
@@ -303,6 +304,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app() -> FastAPI:
+    # Fails here, before the server listens, when no API key is configured.
+    api_key = load_api_key()
     app = FastAPI(
         title="Code Interpreter API",
         version=SERVICE_VERSION,
@@ -362,7 +365,13 @@ def create_app() -> FastAPI:
     async def metrics() -> Response:
         return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-    app.include_router(api_router, prefix="/v1")
+    # /health, /ready and /metrics stay open for probes and scrapers. They
+    # return no user data.
+    app.include_router(
+        api_router,
+        prefix="/v1",
+        dependencies=[Depends(require_api_key(api_key))] if api_key else [],
+    )
     return app
 
 

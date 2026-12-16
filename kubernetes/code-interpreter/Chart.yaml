@@ -2,8 +2,8 @@ apiVersion: v2
 name: code-interpreter
 description: A Helm chart for Code Interpreter - FastAPI service to execute Python code in isolated environments
 type: application
-version: 0.4.12
-appVersion: latest
+version: 0.5.0
+appVersion: "0.5.0"
 keywords:
   - code-execution
   - python

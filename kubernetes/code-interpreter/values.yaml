@@ -6,9 +6,9 @@ replicaCount: 1
 
 image:
   repository: onyxdotapp/code-interpreter
-  pullPolicy: Always
+  pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion.
-  tag: "latest"
+  tag: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -101,6 +101,26 @@ nodeSelector: {}
 tolerations: []
 
 affinity: {}
+
+# Authentication of the /v1 API. Clients send the key as
+# "Authorization: Bearer <key>". /health, /ready and /metrics need no key.
+# The service refuses to start without a key unless allowUnauthenticated is true.
+auth:
+  # Name of an existing Secret that holds the key (at least 32 characters).
+  # Recommended with GitOps tools that render with "helm template" (Argo CD,
+  # Flux): they cannot read the generated key back, so it would change on
+  # every render.
+  existingSecret: ""
+  existingSecretKey: api-key
+  # The key itself (at least 32 characters). Prefer existingSecret.
+  apiKey: ""
+  # When existingSecret and apiKey are empty, the chart creates the Secret
+  # <fullname>-api-key with a random 48-character key under "api-key" and keeps
+  # it across "helm upgrade". Give the same key to the clients (for Onyx:
+  # CODE_INTERPRETER_API_KEY on the API server and Slack bot).
+  #
+  # Development only: run the API without authentication.
+  allowUnauthenticated: false
 
 # Code Interpreter specific configuration
 codeInterpreter:
