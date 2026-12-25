@@ -4,6 +4,7 @@ import itertools
 import weakref
 from collections.abc import Generator, Iterator
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -351,6 +352,22 @@ async def upload_file(file: UploadFile = File(...)) -> UploadFileResponse:  # no
     )
 
 
+def _content_disposition(filename: str) -> str:
+    """Build an attachment header for any filename (RFC 6266).
+
+    Header values must be latin-1, so other names go into ``filename*`` and
+    ``filename`` carries an ASCII fallback.
+    """
+    # Control characters could end the header; quotes and backslashes the value.
+    fallback = "".join(
+        char if " " <= char <= "~" and char not in '"\\' else "_" for char in filename
+    )
+    if fallback == filename:
+        return f'attachment; filename="{filename}"'
+    encoded = quote(filename.encode("utf-8", errors="replace"), safe="")
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
+
+
 @router.get("/files/{file_id}")
 async def download_file(file_id: str) -> Response:
     """Download a previously uploaded file by its ID."""
@@ -368,7 +385,7 @@ async def download_file(file_id: str) -> Response:
         content=content,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{metadata.filename}"',
+            "Content-Disposition": _content_disposition(metadata.filename),
         },
     )
 

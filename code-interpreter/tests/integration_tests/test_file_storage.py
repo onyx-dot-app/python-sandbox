@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import io
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.api.routes import get_file_storage
 from app.main import create_app
 
 
@@ -45,6 +47,34 @@ def test_download_file_by_id() -> None:
     assert download_response.status_code == 200
     assert download_response.content == content
     assert "data.txt" in download_response.headers.get("content-disposition", "")
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("report.csv", 'attachment; filename="report.csv"'),
+        (
+            "测试 2026.xlsx",
+            'attachment; filename="__ 2026.xlsx"; '
+            "filename*=UTF-8''%E6%B5%8B%E8%AF%95%202026.xlsx",
+        ),
+        (
+            'a"b\r\nX-Injected: 1.txt',
+            'attachment; filename="a_b__X-Injected: 1.txt"; '
+            "filename*=UTF-8''a%22b%0D%0AX-Injected%3A%201.txt",
+        ),
+    ],
+)
+def test_download_filename_header(filename: str, expected: str) -> None:
+    """Names that aren't plain ASCII, like those of files created by executed code."""
+    file_id = get_file_storage().save_file(b"content", filename)
+
+    response = _client().get(f"/v1/files/{file_id}")
+
+    assert response.status_code == 200
+    assert response.content == b"content"
+    assert response.headers["content-disposition"] == expected
+    assert "x-injected" not in response.headers
 
 
 def test_download_nonexistent_file_returns_404() -> None:
